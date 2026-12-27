@@ -31,7 +31,7 @@ struct HeadlessGuardCLI {
             case "help", "--help", "-h":
                 printHelp()
             default:
-                fputs("Unknown command: \(command)\n\n", stderr)
+                fputs("Unknown command\n\n", stderr)
                 printHelp()
                 Darwin.exit(64)
             }
@@ -133,7 +133,7 @@ struct HeadlessGuardCLI {
         }
 
         try await Task.sleep(nanoseconds: 2_000_000_000)
-        let otherIDs = Set(incidents.filter { !selected.contains($0) }.map(\.id))
+        let otherIDs = Set(incidents.filter(\.isSafeToClean).map(\.id)).subtracting(selected.map(\.id))
         let reappeared = try currentIncidents().filter { $0.isSafeToClean && !otherIDs.contains($0.id) }
         if reappeared.isEmpty {
             print("✓ No new eligible sessions detected after two seconds.")
@@ -195,7 +195,7 @@ struct HeadlessGuardCLI {
         print("Headless Guard \(version)")
         print("macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)")
         print("Architecture: \(machineArchitecture())")
-        print("Privileges: \(geteuid() == 0 ? "root (not recommended)" : "current user; no administrator access")")
+        print("Privileges: \(geteuid() == 0 ? "root (cleanup disabled)" : "current user; no administrator access")")
         print("Process scan: \(processes.count) processes in \(String(format: "%.0f", elapsed * 1_000)) ms")
         print("Confirmed automation: \(incidents.filter { $0.confidence == .confirmed }.count)")
         print("Network/telemetry: none")

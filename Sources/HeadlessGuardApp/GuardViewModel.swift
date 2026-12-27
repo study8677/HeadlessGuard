@@ -41,6 +41,7 @@ final class GuardViewModel: ObservableObject {
 
     deinit { monitorTask?.cancel() }
 
+    var hasClearScan: Bool { lastScan != nil && incidents.isEmpty }
     var confirmedIncidents: [BrowserIncident] { incidents.filter(\.isSafeToClean) }
     var reclaimableBytes: UInt64 { confirmedIncidents.reduce(0) { GuardFormatting.addingBytes($0, $1.residentBytes) } }
     var totalProcessCount: Int { incidents.reduce(0) { $0 + $1.processCount } }
@@ -65,9 +66,15 @@ final class GuardViewModel: ObservableObject {
     }
 
     private func updateSnapshot() async throws {
-        incidents = try await Self.scan()
-        cleanedRoots.formIntersection(incidents.map { $0.rootProcess.pid })
-        lastScan = Date()
+        do {
+            incidents = try await Self.scan()
+            cleanedRoots.formIntersection(incidents.map { $0.rootProcess.pid })
+            lastScan = Date()
+        } catch {
+            incidents = []
+            lastScan = nil
+            throw error
+        }
     }
 
     func refresh() async {

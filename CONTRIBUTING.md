@@ -35,7 +35,7 @@ Prefer explicit framework, isolated-profile, and automation-transport evidence. 
 
 - `swift test` passes.
 - `swift build -c release` passes.
-- `bash -n scripts/*.sh` passes.
+- `make check-scripts` passes.
 - UI changes include a screenshot.
 - New user-facing behavior is documented.
 - Command lines, URLs, usernames, and tokens in fixtures are redacted.

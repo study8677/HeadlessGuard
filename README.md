@@ -27,20 +27,20 @@
 ![Headless Guard detects a detached Playwright browser session and explains why it is safe to stop](docs/images/dashboard-detected.png)
 
 > [!IMPORTANT]
-> Headless Guard is observe-only by default. Cleanup is offered only when a browser tree has multiple independent automation fingerprints. Ordinary browser windows, standard profiles, extensions, and unrelated Node/Codex workers are hard-protected.
+> Headless Guard is observe-only by default. Cleanup requires independent headless, isolated-profile and transport evidence on every browser, plus a recognized process tree. Classification is heuristic. Confirm that jobs have finished before stopping them.
 
 ## Why Headless Guard
 
 Browser automation does not always end when its task ends. A detached Playwright, Puppeteer, Rod, Selenium, or Chrome-for-Testing launcher can leave an invisible browser alive for hours or days. On macOS, a headless instance launched from the system Chrome app can share Chrome's application identity, so a normal “Open Chrome” request may land in a process with no window.
 
-Killing every process named Chrome is dangerous. Headless Guard instead reconstructs the process tree, explains the evidence, stops the dedicated automation launcher first, and verifies that the same process did not return.
+Killing every process named Chrome is dangerous. Headless Guard instead reconstructs the process tree, explains the evidence, stops the dedicated automation launcher first, and checks for remaining PIDs.
 
 ## What it does
 
 - Detects Playwright, Puppeteer, Rod, WebDriver, Selenium, Chrome, Chromium, Edge, Firefox, and WebKit automation fingerprints.
 - Groups launchers, browser roots, renderers, GPU processes, and utilities into one session.
 - Scores every incident with visible evidence such as `--headless`, isolated profiles, debugging pipes, parentage, and age.
-- Hard-protects ordinary Chrome and standard user profiles.
+- Leaves mixed or unrecognized trees out of cleanup.
 - Cleans confirmed trees with `SIGTERM`, revalidates identity, then uses `SIGKILL` only for matching survivors.
 - Watches from the menu bar with optional, explicitly enabled cleanup for confirmed stale orphans.
 - Ships the same safety engine as a scriptable CLI.
@@ -49,6 +49,8 @@ Killing every process named Chrome is dangerous. Headless Guard instead reconstr
 ## Quick start
 
 ### Download the app
+
+This README describes the current source. Published builds may have different safeguards and JSON output. Check the [changelog](CHANGELOG.md).
 
 1. Download the Apple Silicon archive from [Releases](https://github.com/study8677/HeadlessGuard/releases/latest).
 2. Unzip it and move **Headless Guard.app** to Applications.
@@ -63,7 +65,7 @@ cd HeadlessGuard
 make install
 ```
 
-Requirements: macOS 13 or later. The current prebuilt release targets Apple Silicon; source builds work on the architecture provided by your Swift toolchain.
+Requires macOS 13 or later and Swift 6 for source builds. The current prebuilt release targets Apple Silicon; source builds work on the architecture provided by your Swift toolchain.
 
 ### Use the CLI
 
@@ -71,17 +73,19 @@ Requirements: macOS 13 or later. The current prebuilt release targets Apple Sili
 # Explain every detected signal. Makes no changes.
 swift run headless-guard scan --explain
 
-# Preview exactly what would be stopped.
+# Preview currently eligible sessions.
 swift run headless-guard rescue --dry-run
 
-# Apply only the confirmed cleanup plan.
-swift run headless-guard rescue --yes
+# Review one eligible root interactively. Replace 12345 with its PID.
+swift run headless-guard rescue --pid 12345
 
 # Watch without changing anything.
 swift run headless-guard watch
 ```
 
-Machine-readable output is available through `scan --json`. Automatic CLI cleanup is opt-in through `watch --auto-clean --older-than 120`.
+`scan --json` redacts command lines. Check `isSafeToClean` even for confirmed sessions. Each invocation scans again. `rescue --yes` skips the prompt and selects **all eligible sessions** unless limited by `--pid`. Invalid or repeated options exit with status 64.
+
+`watch --auto-clean --older-than 120` opts into automatic cleanup. PID 1 must be the root’s parent and the launcher and all browsers must meet the age threshold. The CLI accepts intervals of at least two seconds and thresholds of at least 15 minutes. Cleanup refuses root privileges.
 
 ## Safety model
 
@@ -104,10 +108,10 @@ flowchart LR
     E --> F["TERM dedicated launcher first"]
     F --> G["Re-scan after grace period"]
     G --> H["KILL matching survivors only"]
-    H --> I["Revival check + normal browser proof"]
+    H --> I["Check unresolved PIDs and new sessions"]
 ```
 
-There is deliberately no `killall Chrome`, broad `pkill`, process-name-only rule, or profile deletion. Read the complete [safety model](docs/SAFETY.md).
+There is deliberately no `killall Chrome`, broad `pkill`, process-name-only rule, or profile deletion. The process list can change between a scan and a signal. Read the [safety model](docs/SAFETY.md) and [security policy](SECURITY.md).
 
 ## A real recovery
 
@@ -126,7 +130,7 @@ Headless Guard:
 
 - does not require `sudo`, Accessibility, Full Disk Access, or browser extensions;
 - does not send network requests or telemetry;
-- does not read browser history, cookies, page contents, or credentials;
+- does not open browser databases or credential stores. Arguments in the process table can still contain secrets.
 - does not delete automation profiles;
 - reads the local process list and sends signals only to eligible same-user processes.
 
@@ -135,11 +139,14 @@ See [PRIVACY.md](PRIVACY.md) for the exact boundary.
 ## Build and test
 
 ```bash
+make check-scripts
 swift test
 swift build -c release
 make app
 make package
 ```
+
+`make check-scripts` runs shell syntax checks, ShellCheck when installed, and isolated Python 3 packaging tests with stand-in tools. The macOS workflow also runs XCTest and Swift Testing, CLI smoke checks, release packaging, signature verification and checksum verification. See [SECURITY.md](SECURITY.md#build-and-release-controls) for download verification.
 
 The project has no third-party runtime dependencies. The Swift package contains:
 
@@ -155,7 +162,7 @@ Read [ARCHITECTURE.md](docs/ARCHITECTURE.md) for internals and extension rules.
 
 - **The app reports “Review only.”** One signal is not enough to terminate safely. Expand the evidence and report a missed detection if the session is known automation.
 - **The session returns.** Its supervisor is still alive. Stop retrying and inspect the named launcher; Headless Guard avoids kill loops.
-- **Chrome is still slow after the list is clear.** Check Chrome's own task manager and system memory pressure. A clean Headless Guard scan rules out this specific failure mode, not all performance causes.
+- **Chrome is still slow after the list is clear.** Check Chrome's own task manager and system memory pressure. A clear scan means no sessions met the detection threshold.
 - **The first launch is blocked.** The current release is not notarized. Use right-click → Open or build from source.
 
 More help: [Troubleshooting](docs/TROUBLESHOOTING.md) · [Support](SUPPORT.md)

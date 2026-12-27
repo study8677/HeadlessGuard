@@ -2,6 +2,13 @@
 
 All notable changes to Headless Guard are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Require independent browser evidence, known tree members and fresh preview identity before cleanup.
+- Reject invalid CLI options, redact JSON arguments and serialize dashboard cleanup with monitoring.
+- Stage and verify bundles before replacement. Separate read-only builds from release publication.
+- Add parser, cleanup, CLI and packaging regression checks.
+
 ## [0.1.0] - 2026-07-31
 
 ### Added

@@ -19,8 +19,8 @@ Sources/
 1. `ProcessScanner` obtains PID, PPID, PGID, state, CPU, RSS, elapsed time, and command line from one process snapshot.
 2. `ProcessDetector` identifies browser roots, walks ancestors for dedicated launchers, and collects descendants into sessions.
 3. Evidence contributes to an explainable score, while separate hard conditions determine cleanup eligibility.
-4. The app and CLI render the same `BrowserIncident` model.
-5. `ProcessCleaner` performs a fresh scan, resolves the same root, freezes eligible process fingerprints, stops the launcher first, escalates only matching survivors, and returns a structured result.
+4. The app and CLI render detector-generated incidents. CLI JSON uses `redactedForReport`. The dashboard serializes automatic cleanup, manual cleanup and background scans.
+5. `ProcessCleaner` performs a fresh scan, matches the entire approved tree, stops the launcher first, escalates only matching survivors, and returns a structured result.
 
 ## Why native SwiftUI
 
@@ -38,4 +38,4 @@ Signatures live in `ProcessDetector`. A new framework should add explicit eviden
 
 ## Current trade-offs
 
-Version 0.1 uses `/bin/ps` for a compact, portable snapshot. The parser is deterministic and tested, but a future release should use `proc_listallpids`, `proc_pidinfo`, `proc_pidpath`, and `KERN_PROCARGS2`, with `(pid, startTime)` as process identity. The current hard policy remains intentionally conservative until that migration lands.
+Version 0.1 uses `/bin/ps` for a compact, portable snapshot. The live scanner rejects empty, malformed and duplicate-PID snapshots. The parser also offers a best-effort mode for individual fixtures. Matching uses an observation timestamp and whole-second age. Kernel start-time identity remains future work. See [Safety](SAFETY.md) for limits.

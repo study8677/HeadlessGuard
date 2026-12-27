@@ -64,7 +64,7 @@ struct DashboardView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            StatusPill(clear: model.incidents.isEmpty)
+            StatusPill(clear: model.hasClearScan)
             Button {
                 Task { await model.refresh() }
             } label: {
@@ -77,19 +77,29 @@ struct DashboardView: View {
         }
     }
 
+    private var scanTitle: String {
+        guard model.lastScan != nil else { return Copy.text("等待有效扫描", "Waiting for a complete scan") }
+        return model.incidents.isEmpty
+            ? Copy.text("未检测到自动化会话", "No automation sessions detected")
+            : Copy.text("发现 \(model.incidents.count) 个自动化会话", "Found \(model.incidents.count) automation session(s)")
+    }
+
+    private var scanDetail: String {
+        guard model.lastScan != nil else { return Copy.text("当前无法判断进程状态。", "Process status is unknown.") }
+        return model.incidents.isEmpty
+            ? Copy.text("将继续监测后台进程。", "Headless Guard will keep watching in the background.")
+            : Copy.text("清理前，请核对根进程并确认任务已经完成。", "Check each root PID and confirm the job has finished before cleanup.")
+    }
+
     private var hero: some View {
         HStack(spacing: 24) {
-            ShieldPulseView(clear: model.incidents.isEmpty)
+            ShieldPulseView(clear: model.hasClearScan)
                 .frame(width: 156, height: 156)
 
             VStack(alignment: .leading, spacing: 11) {
-                Text(model.incidents.isEmpty
-                    ? Copy.text("浏览器通道畅通", "Your browser path is clear")
-                    : Copy.text("发现 \(model.incidents.count) 个遗留自动化会话", "Found \(model.incidents.count) leftover automation session(s)"))
+                Text(scanTitle)
                     .font(.system(size: 27, weight: .bold, design: .rounded))
-                Text(model.incidents.isEmpty
-                    ? Copy.text("没有自动化进程在后台冒充你的浏览器。Headless Guard 会继续静默观察。", "No automation process is masquerading as your browser. Headless Guard will keep watching quietly.")
-                    : Copy.text("它们使用独立 profile，但与正常 Chrome 共享应用身份，可能让打开请求落到无窗口实例。", "They use isolated profiles but share Chrome's app identity, so open requests can land in an invisible instance."))
+                Text(scanDetail)
                     .font(.system(size: 13.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -163,7 +173,10 @@ struct DashboardView: View {
                     .background(Color.white.opacity(0.08), in: Capsule())
             }
 
-            if model.incidents.isEmpty {
+            if model.lastScan == nil {
+                Text(Copy.text("尚无有效快照", "No complete snapshot yet"))
+                    .frame(maxWidth: .infinity, minHeight: 184)
+            } else if model.incidents.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 26, weight: .light))
@@ -300,7 +313,9 @@ struct GuardMenu: View {
         }
 
         Divider()
-        if model.incidents.isEmpty {
+        if model.lastScan == nil {
+            Label(Copy.text("进程状态未知", "Process status unknown"), systemImage: "questionmark.circle")
+        } else if model.incidents.isEmpty {
             Label(Copy.text("没有遗留的无头浏览器", "No leftover headless browsers"), systemImage: "checkmark.circle")
         } else {
             ForEach(model.incidents.prefix(4)) { incident in

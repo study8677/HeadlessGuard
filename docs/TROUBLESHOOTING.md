@@ -8,7 +8,7 @@ Run:
 headless-guard scan --explain
 ```
 
-If a confirmed session appears, preview with `headless-guard rescue --dry-run`, then apply with `headless-guard rescue --yes`. The command will report whether a classified session reappeared.
+If a session is eligible, check its root PID and confirm that its task has finished. Use `headless-guard rescue --pid PID` with that number and review the interactive prompt. Omitting the PID selects all eligible sessions.
 
 ## A session is “Review only”
 
@@ -16,7 +16,7 @@ Headless Guard does not have enough independent evidence to terminate it safely.
 
 ## A session comes back
 
-The browser has a supervisor outside the detected tree. Stop retrying to avoid a kill loop. Inspect the launcher name, parent process, task runner, CI agent, editor integration, or long-running automation service. A recurring generic parent must be reviewed manually because it may own unrelated work.
+The browser may have a supervisor outside the detected tree. Stop retrying to avoid a kill loop. Inspect the launcher name, parent process, task runner, CI agent, editor integration, or long-running automation service. A recurring generic parent must be reviewed manually because it may own unrelated work.
 
 ## The list is clear but the Mac is still slow
 

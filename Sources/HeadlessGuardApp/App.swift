@@ -10,7 +10,7 @@ struct HeadlessGuardApplication: App {
         MenuBarExtra {
             GuardMenu(model: model)
         } label: {
-            Image(systemName: model.incidents.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+            Image(systemName: model.hasClearScan ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
         }
         .menuBarExtraStyle(.menu)
 

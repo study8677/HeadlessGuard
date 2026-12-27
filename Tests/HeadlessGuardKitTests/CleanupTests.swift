@@ -91,6 +91,28 @@ struct CleanupTests {
         }
     }
 
+    @Test func rejectedTermIsNeverEscalatedOrCounted() async throws {
+        let original = try #require(detector.detect(in: [launcher, browser]).first)
+        let rows = [launcher, browser]
+        let mock = MockSystem([rows, rows, rows], acceptsSignals: false)
+        let result = try await mock.cleaner.clean(original, gracePeriod: 0)
+        #expect(mock.events == [[root, SIGTERM], [root + 1, SIGTERM]])
+        #expect(result.terminatedPIDs.isEmpty)
+        #expect(result.forcedPIDs.isEmpty)
+        #expect(!result.succeeded)
+        #expect(result.estimatedFreedBytes == 0)
+    }
+
+    @Test func gracefulExitRequiresNoEscalation() async throws {
+        let original = try #require(detector.detect(in: [launcher, browser]).first)
+        let unrelated = row(3, command: "/bin/other")
+        let mock = MockSystem([[launcher, browser], [unrelated], [unrelated]])
+        let result = try await mock.cleaner.clean(original, gracePeriod: 0)
+        #expect(mock.events == [[root, SIGTERM], [root + 1, SIGTERM]])
+        #expect(result.succeeded)
+        #expect(result.estimatedFreedBytes == 2048)
+    }
+
     @Test func escalatesOnlyUnchangedSurvivors() async throws {
         let original = try #require(detector.detect(in: [launcher, browser]).first)
         let changed = row(0, command: "/bin/other")
@@ -110,7 +132,12 @@ private final class MockSystem: @unchecked Sendable {
     private var calls: [[Int32]] = []
     var events: [[Int32]] { lock.withLock { calls } }
 
-    init(_ snapshots: [[SystemProcess]]) { self.snapshots = snapshots }
+    private let acceptsSignals: Bool
+
+    init(_ snapshots: [[SystemProcess]], acceptsSignals: Bool = true) {
+        self.snapshots = snapshots
+        self.acceptsSignals = acceptsSignals
+    }
 
     var cleaner: ProcessCleaner {
         ProcessCleaner(snapshot: {
@@ -120,7 +147,7 @@ private final class MockSystem: @unchecked Sendable {
             }
         }, send: { pid, signal in
             self.lock.withLock { self.calls.append([pid, signal]) }
-            return true
+            return self.acceptsSignals
         })
     }
 }

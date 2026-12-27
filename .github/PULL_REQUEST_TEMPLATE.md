@@ -14,7 +14,7 @@
 
 - [ ] `swift test`
 - [ ] `swift build -c release`
-- [ ] `bash -n scripts/*.sh`
+- [ ] `make check-scripts`
 - [ ] Added/updated detection fixtures and normal-browser counterexamples
 - [ ] Added a screenshot for UI changes
 - [ ] Redacted paths, URLs, tokens, and credentials
