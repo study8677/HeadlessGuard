@@ -4,6 +4,7 @@ public struct ProcessDetector: Sendable {
     public init() {}
 
     public func detect(in processes: [SystemProcess]) -> [BrowserIncident] {
+        guard Set(processes.map(\.pid)).count == processes.count else { return [] }
         let byPID = Dictionary(uniqueKeysWithValues: processes.map { ($0.pid, $0) })
         let children = Dictionary(grouping: processes, by: \.parentPID)
         let currentUserID = UInt32(getuid())
@@ -16,18 +17,28 @@ public struct ProcessDetector: Sendable {
             guard assessment.score >= DetectionConfidence.likely.scoreFloor else { continue }
 
             let root = controller ?? browser
-            let tree = processTree(rootedAt: root.pid, byPID: byPID, children: children)
-                .filter { $0.userID == currentUserID }
-            let relatedBrowsers = browserRoots.filter { candidate in
-                candidate.pid == browser.pid || tree.contains(where: { $0.pid == candidate.pid })
-            }
+            let descendants = processTree(rootedAt: root.pid, byPID: byPID, children: children)
+            let tree = descendants.filter { $0.userID == currentUserID }
+            let treePIDs = Set(tree.map(\.pid))
+            let relatedBrowsers = browserRoots.filter { treePIDs.contains($0.pid) }
+            let browserPIDs = Set(relatedBrowsers.map(\.pid))
             let orphaned = root.parentPID == 1 && root.elapsedSeconds >= 15 * 60
             let confidence: DetectionConfidence = assessment.score >= DetectionConfidence.confirmed.scoreFloor
                 ? .confirmed
                 : .likely
             let safe = confidence == .confirmed
                 && relatedBrowsers.allSatisfy(hasStrongAutomationFingerprint)
-                && root.pid != getpid()
+                && tree.count == descendants.count
+                && !treePIDs.contains(root.parentPID)
+                && !treePIDs.contains(getpid())
+                && tree.allSatisfy { member in
+                    guard member.pid > 1 else { return false }
+                    if browserPIDs.contains(member.pid) {
+                        return member.pid == root.pid || member.parentPID == root.pid
+                    }
+                    if member.pid == root.pid { return isDedicatedLauncher(member) }
+                    return browserPIDs.contains(member.parentPID) && isBrowserHelper(member)
+                }
 
             let incident = BrowserIncident(
                 id: "\(root.pid)-\(relatedBrowsers.map(\.pid).sorted().map(String.init).joined(separator: "-"))",
@@ -58,13 +69,21 @@ public struct ProcessDetector: Sendable {
 
     public func isBrowserRoot(_ process: SystemProcess) -> Bool {
         let line = process.commandLine.lowercased()
-        guard !line.contains(" --type=") && !line.contains(" helper.app/") else { return false }
-        return line.contains("/contents/macos/google chrome")
-            || line.contains("/contents/macos/chromium")
-            || line.contains("chrome-headless-shell")
-            || line.contains("/contents/macos/microsoft edge")
-            || line.contains("/contents/macos/firefox")
-            || (line.contains("webkit") && line.contains("--headless"))
+        guard !line.contains(" --type="), !line.contains(" helper.app/") else { return false }
+        // ps flattens argv. Only recognize a browser at the start of the command.
+        return line.range(of: #"^/(?:[^\s/]+/)*(?:[^/\s]+(?: [^/\s]+)*\.app/contents/macos/(?:google chrome(?: for testing)?|chromium|microsoft edge|firefox)|chrome-headless-shell)(?:\s|$)"#, options: .regularExpression) != nil
+            || (line.range(of: #"^/\S*webkit\S*\s"#, options: .regularExpression) != nil && line.contains(" --headless"))
+    }
+
+    private func isDedicatedLauncher(_ process: SystemProcess) -> Bool {
+        let line = process.commandLine.lowercased()
+        return line.range(of: #"^(?:\S*/)?(?:node\s+\S*/(?:clidaemon\.js|puppeteer/run\.js)|chromedriver|selenium-manager)(?:\s|$)"#, options: .regularExpression) != nil
+    }
+
+    private func isBrowserHelper(_ process: SystemProcess) -> Bool {
+        let line = process.commandLine.lowercased()
+        return line.range(of: #"^/(?:[^\s/]+/)*[^/]+\.app/contents/frameworks/.* helper[^/]*\.app/contents/macos/[^/]+ helper"#, options: .regularExpression) != nil
+            && line.range(of: #"\s--type=(renderer|gpu-process|utility)(\s|$)"#, options: .regularExpression) != nil
     }
 
     public func isController(_ process: SystemProcess) -> Bool {
@@ -81,14 +100,16 @@ public struct ProcessDetector: Sendable {
     }
 
     public func hasStrongAutomationFingerprint(_ process: SystemProcess) -> Bool {
-        let line = process.commandLine.lowercased()
-        let explicitHeadless = line.contains("--headless") || line.contains("-headless")
-        let isolatedProfile = line.contains("playwright_chromiumdev_profile")
-            || line.contains("puppeteer_dev_chrome_profile")
-            || line.contains("/rod/user-data/")
-        let automationTransport = line.contains("--remote-debugging-pipe")
-            || line.contains("--remote-debugging-port=0")
-        return explicitHeadless || (isolatedProfile && automationTransport)
+        let args = process.commandLine.split(whereSeparator: \.isWhitespace)
+        let profiles = args.filter { $0.hasPrefix("--user-data-dir=") }
+        let transports = args.filter { $0.hasPrefix("--remote-debugging-") }
+        let modes = args.filter { $0.hasPrefix("--headless") || $0.hasPrefix("-headless") }
+        guard modes.count == 1, ["--headless", "--headless=new", "-headless"].contains(String(modes[0])),
+              transports.count == 1, transports[0] == "--remote-debugging-pipe" || transports[0] == "--remote-debugging-port=0",
+              profiles.count == 1, !args.contains("--user-data-dir"), !args.contains("--") else { return false }
+        let profile = String(profiles[0].dropFirst("--user-data-dir=".count))
+        return !profile.contains("/../")
+            && profile.range(of: #"^/(?:\S*/)?(?:(?:playwright_chromiumdev_profile|puppeteer_dev_chrome_profile)-[\w-]+|rod/user-data/[\w-]+)$"#, options: .regularExpression) != nil
     }
 
     private func controllerAncestor(
@@ -119,8 +140,7 @@ public struct ProcessDetector: Sendable {
         var queue = children[rootPID] ?? []
         var visited: Set<Int32> = [rootPID]
 
-        while let next = queue.first {
-            queue.removeFirst()
+        while let next = queue.popLast() {
             guard !visited.contains(next.pid) else { continue }
             visited.insert(next.pid)
             result.append(next)
@@ -155,7 +175,7 @@ public struct ProcessDetector: Sendable {
             reasons.append(.init(title: "Automation flags", detail: "Browser automation fingerprints are present", score: 5))
         }
         if let controller {
-            reasons.append(.init(title: "Automation launcher", detail: controller.shortCommand, score: 20))
+            reasons.append(.init(title: "Automation launcher", detail: sourceName(controller: controller, browser: browser), score: 20))
             if controller.parentPID == 1 && controller.elapsedSeconds >= 15 * 60 {
                 reasons.append(.init(title: "Detached launcher", detail: "Launcher is adopted by launchd and has outlived its caller", score: 10))
             }
@@ -169,18 +189,12 @@ public struct ProcessDetector: Sendable {
     private func sourceName(controller: SystemProcess?, browser: SystemProcess) -> String {
         guard let controller else { return family(for: browser.commandLine).rawValue }
         let lower = controller.commandLine.lowercased()
-        if lower.contains("clidaemon.js") {
-            let tokens = controller.commandLine.split(whereSeparator: \.isWhitespace)
-            if let last = tokens.last, !last.lowercased().contains("clidaemon.js") {
-                return "Playwright · \(last)"
-            }
-            return "Playwright"
-        }
+        if lower.contains("clidaemon.js") { return "Playwright" }
         if lower.contains("puppeteer") { return "Puppeteer" }
         if lower.contains("chromedriver") || lower.contains("webdriver") { return "WebDriver" }
         if lower.contains("rod/") { return "Rod" }
         if lower.contains("playwright") { return "Playwright" }
-        return controller.shortCommand
+        return "Automation launcher"
     }
 
     private func family(for commandLine: String) -> BrowserFamily {

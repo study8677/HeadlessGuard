@@ -4,78 +4,68 @@ public struct ProcessSnapshotParser: Sendable {
     public init() {}
 
     public func parse(_ output: String) -> [SystemProcess] {
-        output.split(whereSeparator: \.isNewline).compactMap { rawLine in
-            parseLine(String(rawLine))
-        }
+        output.split(whereSeparator: \.isNewline).compactMap { parseLine(String($0)) }
     }
 
     public func parseLine(_ line: String) -> SystemProcess? {
-        let pattern = #"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.+)$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-              match.numberOfRanges == 10 else {
+        let fields = line.split(maxSplits: 8, whereSeparator: \.isWhitespace)
+        guard fields.count == 9,
+              let userID = UInt32(fields[0]),
+              let pid = Int32(fields[1]), pid >= 0,
+              let parentPID = Int32(fields[2]), parentPID >= 0,
+              let processGroupID = Int32(fields[3]), processGroupID >= 0,
+              let cpu = Double(fields[5]), cpu.isFinite, cpu >= 0,
+              let rssKB = UInt64(fields[6]), rssKB <= UInt64.max / 1_024,
+              let elapsed = Self.elapsedSeconds(String(fields[7])) else {
             return nil
         }
 
-        func capture(_ index: Int) -> String? {
-            guard let range = Range(match.range(at: index), in: line) else { return nil }
-            return String(line[range])
-        }
-
-        guard let uidString = capture(1), let userID = UInt32(uidString),
-              let pidString = capture(2), let pid = Int32(pidString),
-              let parentString = capture(3), let parentPID = Int32(parentString),
-              let groupString = capture(4), let processGroupID = Int32(groupString),
-              let state = capture(5),
-              let cpuString = capture(6), let cpuPercent = Double(cpuString),
-              let rssString = capture(7), let rssKB = UInt64(rssString),
-              let elapsed = capture(8),
-              let commandLine = capture(9) else {
-            return nil
-        }
-
+        let command = fields[8].drop(while: \.isWhitespace)
+        guard !command.isEmpty else { return nil }
         return SystemProcess(
-            userID: userID,
-            pid: pid,
-            parentPID: parentPID,
-            processGroupID: processGroupID,
-            state: state,
-            cpuPercent: cpuPercent,
-            residentBytes: rssKB * 1_024,
-            elapsedSeconds: Self.parseElapsed(elapsed),
-            commandLine: commandLine
+            userID: userID, pid: pid, parentPID: parentPID, processGroupID: processGroupID,
+            state: String(fields[4]), cpuPercent: cpu, residentBytes: rssKB * 1_024,
+            elapsedSeconds: elapsed, commandLine: String(command)
         )
     }
 
     public static func parseElapsed(_ value: String) -> Int {
-        var days = 0
-        var clock = value
-        if let dash = value.firstIndex(of: "-") {
-            days = Int(value[..<dash]) ?? 0
-            clock = String(value[value.index(after: dash)...])
+        elapsedSeconds(value) ?? 0
+    }
+
+    private static func elapsedSeconds(_ value: String) -> Int? {
+        let parts = value.split(separator: "-", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), let clock = parts.last else { return nil }
+        let fields = clock.split(separator: ":", omittingEmptySubsequences: false)
+        guard (1...3).contains(fields.count), parts.count == 1 || fields.count == 3 else { return nil }
+
+        func number(_ field: Substring) -> Int? {
+            guard field.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return Int(field)
         }
 
-        let parts = clock.split(separator: ":").compactMap { Int($0) }
-        let hours: Int
-        let minutes: Int
-        let seconds: Int
-        switch parts.count {
-        case 3:
-            hours = parts[0]
-            minutes = parts[1]
-            seconds = parts[2]
-        case 2:
-            hours = 0
-            minutes = parts[0]
-            seconds = parts[1]
-        case 1:
-            hours = 0
-            minutes = 0
-            seconds = parts[0]
-        default:
-            return 0
+        var total = 0
+        if parts.count == 2 {
+            guard let days = number(parts[0]) else { return nil }
+            total = days
         }
-        return days * 86_400 + hours * 3_600 + minutes * 60 + seconds
+        for (index, field) in fields.enumerated() {
+            let radix = parts.count == 2 && index == 0 ? 24 : 60
+            guard let n = number(field), (index == 0 && parts.count == 1) || n < radix,
+                  total <= (Int.max - n) / radix else { return nil }
+            total = total * radix + n
+        }
+        return total
+    }
+
+    // A partial tree cannot establish whether all of its members are eligible.
+    func completeSnapshot(_ output: String) throws -> [SystemProcess] {
+        let lines = output.split(whereSeparator: \.isNewline)
+        let rows = lines.compactMap { parseLine(String($0)) }
+        guard !rows.isEmpty, rows.count == lines.count, Set(rows.map(\.pid)).count == rows.count else {
+            throw HeadlessGuardError.processListingFailed("incomplete or ambiguous ps output")
+        }
+        return rows
     }
 }
 
@@ -85,13 +75,14 @@ public struct ProcessScanner: Sendable {
     public func snapshot() throws -> [SystemProcess] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-axo", "uid=,pid=,ppid=,pgid=,state=,%cpu=,rss=,etime=,command="]
+        process.arguments = ["-axww", "-o", "uid=,pid=,ppid=,pgid=,state=,%cpu=,rss=,etime=,command="]
+        process.environment = ["LC_ALL": "C"]
 
         let output = Pipe()
-        let errors = Pipe()
         process.standardOutput = output
-        process.standardError = errors
-
+        // Never wait on two bounded pipes in sequence or expose raw diagnostics.
+        process.standardError = FileHandle.nullDevice
+        defer { try? output.fileHandleForReading.close() }
         do {
             try process.run()
         } catch {
@@ -99,16 +90,13 @@ public struct ProcessScanner: Sendable {
         }
 
         let data = output.fileHandleForReading.readDataToEndOfFile()
-        let errorData = errors.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let detail = String(data: errorData, encoding: .utf8) ?? "ps exited with \(process.terminationStatus)"
-            throw HeadlessGuardError.processListingFailed(detail)
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            throw HeadlessGuardError.processListingFailed("ps exited with \(process.terminationStatus)")
         }
-
         guard let text = String(data: data, encoding: .utf8) else {
             throw HeadlessGuardError.processListingFailed("invalid UTF-8 output")
         }
-        return ProcessSnapshotParser().parse(text)
+        return try ProcessSnapshotParser().completeSnapshot(text)
     }
 }

@@ -95,6 +95,7 @@ public struct BrowserIncident: Identifiable, Codable, Hashable, Sendable {
     public let confidence: DetectionConfidence
     public let isOrphaned: Bool
     public let isSafeToClean: Bool
+    let observedAt: Date?
 
     public init(
         id: String,
@@ -120,10 +121,11 @@ public struct BrowserIncident: Identifiable, Codable, Hashable, Sendable {
         self.confidence = confidence
         self.isOrphaned = isOrphaned
         self.isSafeToClean = isSafeToClean
+        self.observedAt = Date()
     }
 
     public var residentBytes: UInt64 {
-        processes.reduce(0) { $0 + $1.residentBytes }
+        processes.reduce(0) { GuardFormatting.addingBytes($0, $1.residentBytes) }
     }
 
     public var cpuPercent: Double {
@@ -135,6 +137,13 @@ public struct BrowserIncident: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var processCount: Int { processes.count }
+
+    public func isStaleOrphan(minimumMinutes: Int) -> Bool {
+        isSafeToClean && isOrphaned && minimumMinutes >= 15
+            && rootProcess.elapsedSeconds / 60 >= minimumMinutes
+            && !browserProcesses.isEmpty
+            && browserProcesses.allSatisfy { $0.elapsedSeconds / 60 >= minimumMinutes }
+    }
 }
 
 public struct CleanupResult: Codable, Sendable {

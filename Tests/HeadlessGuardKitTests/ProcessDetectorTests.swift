@@ -26,7 +26,7 @@ struct ProcessDetectorTests {
         let incidents = detector.detect(in: processes)
 
         #expect(incidents.count == 1)
-        #expect(incidents[0].source == "Playwright · mobile-audit-ddn3")
+        #expect(incidents[0].source == "Playwright")
         #expect(incidents[0].family == .chrome)
         #expect(incidents[0].rootProcess.pid == 80_982)
         #expect(incidents[0].browserProcesses.map(\.pid) == [80_983])

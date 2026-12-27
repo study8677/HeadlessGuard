@@ -8,7 +8,12 @@ public enum GuardFormatting {
         formatter.countStyle = .memory
         formatter.includesUnit = true
         formatter.isAdaptive = true
-        return formatter.string(fromByteCount: Int64(value))
+        return formatter.string(fromByteCount: Int64(clamping: value))
+    }
+
+    public static func addingBytes(_ subtotal: UInt64, _ bytes: UInt64) -> UInt64 {
+        let (total, overflow) = subtotal.addingReportingOverflow(bytes)
+        return overflow ? .max : total
     }
 
     public static func duration(_ seconds: Int) -> String {
