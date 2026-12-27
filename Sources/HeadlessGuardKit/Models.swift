@@ -58,6 +58,12 @@ public struct SystemProcess: Identifiable, Codable, Hashable, Sendable {
         self.commandLine = commandLine
     }
 
+    fileprivate var redacted: SystemProcess {
+        SystemProcess(userID: userID, pid: pid, parentPID: parentPID, processGroupID: processGroupID,
+                      state: state, cpuPercent: cpuPercent, residentBytes: residentBytes,
+                      elapsedSeconds: elapsedSeconds, commandLine: "[redacted]")
+    }
+
     public var shortCommand: String {
         let lower = commandLine.lowercased()
         if lower.contains("clidaemon.js") { return "Playwright daemon" }
@@ -134,6 +140,14 @@ public struct BrowserIncident: Identifiable, Codable, Hashable, Sendable {
 
     public var elapsedSeconds: Int {
         max(rootProcess.elapsedSeconds, browserProcesses.map(\.elapsedSeconds).max() ?? 0)
+    }
+
+    /// Preserve the CLI schema while removing argv from all three process views.
+    public var redactedForReport: BrowserIncident {
+        BrowserIncident(id: id, source: source, family: family, rootProcess: rootProcess.redacted,
+                        browserProcesses: browserProcesses.map(\.redacted), processes: processes.map(\.redacted),
+                        reasons: reasons, score: score, confidence: confidence,
+                        isOrphaned: isOrphaned, isSafeToClean: isSafeToClean)
     }
 
     public var processCount: Int { processes.count }

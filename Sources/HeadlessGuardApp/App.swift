@@ -6,13 +6,6 @@ struct HeadlessGuardApplication: App {
     @NSApplicationDelegateAdaptor(GuardAppDelegate.self) private var appDelegate
     @StateObject private var model = GuardViewModel.shared
 
-    init() {
-        DispatchQueue.main.async {
-            WindowPresenter.shared.show(model: GuardViewModel.shared)
-            Task { await GuardViewModel.shared.startMonitoring() }
-        }
-    }
-
     var body: some Scene {
         MenuBarExtra {
             GuardMenu(model: model)

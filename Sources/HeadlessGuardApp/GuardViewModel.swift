@@ -28,8 +28,6 @@ final class GuardViewModel: ObservableObject {
         let detail: String
     }
 
-    private let scanner = ProcessScanner()
-    private let detector = ProcessDetector()
     private let cleaner = ProcessCleaner()
     private var monitorTask: Task<Void, Never>?
     private var cleanedRoots = Set<Int32>()
@@ -37,56 +35,69 @@ final class GuardViewModel: ObservableObject {
     init() {
         autoCleanEnabled = UserDefaults.standard.bool(forKey: "autoCleanEnabled")
         let savedThreshold = UserDefaults.standard.integer(forKey: "staleThresholdMinutes")
-        staleThresholdMinutes = savedThreshold >= 15 ? savedThreshold : 120
+        staleThresholdMinutes = [30, 60, 120, 360].contains(savedThreshold) ? savedThreshold : 120
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     deinit { monitorTask?.cancel() }
 
     var confirmedIncidents: [BrowserIncident] { incidents.filter(\.isSafeToClean) }
-    var reclaimableBytes: UInt64 { confirmedIncidents.reduce(0) { $0 + $1.residentBytes } }
+    var reclaimableBytes: UInt64 { confirmedIncidents.reduce(0) { GuardFormatting.addingBytes($0, $1.residentBytes) } }
     var totalProcessCount: Int { incidents.reduce(0) { $0 + $1.processCount } }
     var oldestAge: Int { incidents.map(\.elapsedSeconds).max() ?? 0 }
 
     func startMonitoring() async {
         guard monitorTask == nil else { return }
-        await refresh()
         monitorTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard let self else { break }
-                await self.refresh()
+                guard self != nil else { return }
+                await self?.refresh()
+                do {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                } catch { return }
             }
         }
     }
 
+    private nonisolated static func scan() async throws -> [BrowserIncident] {
+        let snapshot = try ProcessScanner().snapshot()
+        return ProcessDetector().detect(in: snapshot)
+    }
+
+    private func updateSnapshot() async throws {
+        incidents = try await Self.scan()
+        cleanedRoots.formIntersection(incidents.map { $0.rootProcess.pid })
+        lastScan = Date()
+    }
+
     func refresh() async {
-        guard !isScanning else { return }
+        guard !isScanning, !isCleaning else { return }
         isScanning = true
         defer { isScanning = false }
         do {
-            let snapshot = try scanner.snapshot()
-            incidents = detector.detect(in: snapshot)
-            lastScan = Date()
+            try await updateSnapshot()
             await runAutomaticPolicyIfNeeded()
         } catch {
             notice = .init(kind: .error, title: Copy.text("扫描失败", "Scan failed"), detail: error.localizedDescription)
         }
     }
 
-    func rescueConfirmed(openChrome: Bool = true) {
-        guard !isCleaning else { return }
-        let targets = confirmedIncidents
+    func rescueConfirmed(_ targets: [BrowserIncident], openChrome: Bool = true) {
+        guard !isCleaning, !isScanning else {
+            notice = .init(kind: .warning, title: Copy.text("请稍后重试", "Try again after the current operation"), detail: "")
+            return
+        }
         guard !targets.isEmpty else { return }
         isCleaning = true
 
         Task {
+            defer { isCleaning = false }
             var freed: UInt64 = 0
             var failures: [String] = []
             for incident in targets {
                 do {
                     let result = try await cleaner.clean(incident)
-                    freed += result.estimatedFreedBytes
+                    freed = GuardFormatting.addingBytes(freed, result.estimatedFreedBytes)
                     cleanedRoots.insert(incident.rootProcess.pid)
                     if !result.succeeded {
                         failures.append(result.survivingPIDs.map(String.init).joined(separator: ", "))
@@ -96,13 +107,17 @@ final class GuardViewModel: ObservableObject {
                 }
             }
 
-            await refresh()
-            isCleaning = false
+            do {
+                try await updateSnapshot()
+            } catch {
+                notice = .init(kind: .error, title: Copy.text("无法验证清理结果", "Could not verify cleanup"), detail: error.localizedDescription)
+                return
+            }
             if failures.isEmpty && confirmedIncidents.isEmpty {
                 notice = .init(
                     kind: .success,
                     title: Copy.text("浏览器通道已恢复", "Browser access restored"),
-                    detail: Copy.text("已释放约 \(GuardFormatting.bytes(freed))，普通 Chrome 未被触碰。", "Reclaimed about \(GuardFormatting.bytes(freed)). Ordinary Chrome was not touched.")
+                    detail: Copy.text("已释放约 \(GuardFormatting.bytes(freed))。", "Reclaimed about \(GuardFormatting.bytes(freed)).")
                 )
                 if openChrome { launchChrome() }
             } else {
@@ -122,7 +137,7 @@ final class GuardViewModel: ObservableObject {
             } else {
                 try SMAppService.mainApp.unregister()
             }
-            launchAtLogin = enabled
+            launchAtLogin = SMAppService.mainApp.status == .enabled
         } catch {
             launchAtLogin = SMAppService.mainApp.status == .enabled
             notice = .init(kind: .error, title: Copy.text("无法更改登录项", "Could not change login item"), detail: error.localizedDescription)
@@ -147,15 +162,17 @@ final class GuardViewModel: ObservableObject {
     private func runAutomaticPolicyIfNeeded() async {
         guard autoCleanEnabled, !isCleaning else { return }
         let candidate = confirmedIncidents.first {
-            $0.isOrphaned
-                && $0.elapsedSeconds >= staleThresholdMinutes * 60
+            $0.isStaleOrphan(minimumMinutes: staleThresholdMinutes)
                 && !cleanedRoots.contains($0.rootProcess.pid)
         }
         guard let candidate else { return }
 
+        isCleaning = true
+        defer { isCleaning = false }
         cleanedRoots.insert(candidate.rootProcess.pid)
         do {
             let result = try await cleaner.clean(candidate)
+            try await updateSnapshot()
             notice = result.succeeded
                 ? .init(kind: .success, title: Copy.text("已自动收尾", "Automatic cleanup complete"), detail: candidate.source)
                 : .init(kind: .warning, title: Copy.text("自动收尾未完成", "Automatic cleanup incomplete"), detail: candidate.source)

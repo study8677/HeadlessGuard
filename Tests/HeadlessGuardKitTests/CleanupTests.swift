@@ -57,6 +57,19 @@ struct CleanupTests {
         #expect(!valid.reasons.contains { $0.detail.contains("private-label") })
     }
 
+    @Test func reportRedactsAllCopiesOfProcessArguments() throws {
+        let incident = try #require(detector.detect(in: [launcher, browser]).first)
+        let report = try JSONEncoder().encode(incident.redactedForReport)
+        let json = String(decoding: report, as: UTF8.self)
+        #expect(!json.contains("private-label"))
+        #expect(!json.contains("playwright_chromiumdev_profile"))
+        let decoded = try JSONDecoder().decode(BrowserIncident.self, from: report)
+        #expect(decoded.rootProcess.commandLine == "[redacted]")
+        #expect(decoded.browserProcesses.allSatisfy { $0.commandLine == "[redacted]" })
+        #expect(decoded.processes.allSatisfy { $0.commandLine == "[redacted]" })
+        #expect(!ProcessCleaner.matchesPreview(decoded, incident))
+    }
+
     @Test func identityIncludesCommandSuffixOwnerAndAge() {
         let prefix = String(repeating: "a", count: 600)
         let original = row(1, command: prefix)

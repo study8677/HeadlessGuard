@@ -3,6 +3,7 @@ import HeadlessGuardKit
 
 struct DashboardView: View {
     @ObservedObject var model: GuardViewModel
+    @State private var preview: [BrowserIncident] = []
     @State private var showingConfirmation = false
 
     var body: some View {
@@ -38,12 +39,12 @@ struct DashboardView: View {
             isPresented: $showingConfirmation,
             titleVisibility: .visible
         ) {
-            Button(Copy.text("停止 \(model.confirmedIncidents.count) 个确认会话", "Stop \(model.confirmedIncidents.count) confirmed session(s)"), role: .destructive) {
-                model.rescueConfirmed()
+            Button(Copy.text("停止 \(preview.count) 个确认会话", "Stop \(preview.count) confirmed session(s)"), role: .destructive) {
+                model.rescueConfirmed(preview)
             }
             Button(Copy.text("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text(Copy.text("只会终止带无头模式、自动化协议和隔离 profile 的进程树。普通 Chrome 会话受硬保护。", "Only process trees with headless mode, automation transport, and isolated profiles are eligible. Ordinary Chrome is hard-protected."))
+            Text(Copy.text("请先确认自动化任务已经结束。清理会停止以下根进程和已核对的子进程。", "Check that the jobs have finished. Cleanup stops these session roots and their verified descendants.") + "\nPID " + preview.map { String($0.rootProcess.pid) }.joined(separator: ", "))
         }
     }
 
@@ -72,7 +73,7 @@ struct DashboardView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .disabled(model.isScanning)
+            .disabled(model.isScanning || model.isCleaning)
         }
     }
 
@@ -115,6 +116,7 @@ struct DashboardView: View {
                 .buttonStyle(GlassButtonStyle())
             } else {
                 Button {
+                    preview = model.confirmedIncidents
                     showingConfirmation = true
                 } label: {
                     HStack(spacing: 8) {
@@ -130,7 +132,7 @@ struct DashboardView: View {
                     .padding(.vertical, 11)
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.isCleaning)
+                .disabled(model.isCleaning || model.isScanning)
             }
         }
         .padding(22)
@@ -168,7 +170,7 @@ struct DashboardView: View {
                         .foregroundStyle(Color.mint)
                     Text(Copy.text("这里很安静", "Quiet by design"))
                         .font(.system(size: 15, weight: .semibold))
-                    Text(Copy.text("普通 Chrome、Renderer、扩展和 Codex worker 不会出现在清理列表中。", "Ordinary Chrome, renderers, extensions, and Codex workers never enter the cleanup list."))
+                    Text(Copy.text("当前没有匹配的自动化会话。", "No matching automation sessions in the latest scan."))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

@@ -97,12 +97,12 @@ struct IncidentCard: View {
                     HStack(spacing: 7) {
                         Text(incident.source)
                             .font(.system(size: 13.5, weight: .semibold))
-                        Text(incident.confidence == .confirmed ? Copy.text("已确认", "CONFIRMED") : Copy.text("请复核", "REVIEW"))
+                        Text(incident.isSafeToClean ? Copy.text("已确认", "CONFIRMED") : Copy.text("请复核", "REVIEW"))
                             .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(incident.confidence == .confirmed ? Color.mint : Color.orange)
+                            .foregroundStyle(incident.isSafeToClean ? Color.mint : Color.orange)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background((incident.confidence == .confirmed ? Color.mint : Color.orange).opacity(0.10), in: Capsule())
+                            .background((incident.isSafeToClean ? Color.mint : Color.orange).opacity(0.10), in: Capsule())
                     }
                     Text("\(incident.family.rawValue) · PID \(incident.rootProcess.pid)")
                         .font(.system(size: 10.5, design: .monospaced))
