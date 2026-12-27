@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE_ICON="${1:-$ROOT_DIR/assets/app-icon.png}"
 OUTPUT_ICON="${2:-$ROOT_DIR/dist/AppIcon.icns}"
+if [[ -L $OUTPUT_ICON || -d $OUTPUT_ICON || $OUTPUT_ICON == -* || $SOURCE_ICON == -* ]]; then
+    echo "Invalid icon path" >&2
+    exit 1
+fi
 ICON_WORK="$(mktemp -d)"
 ICONSET="$ICON_WORK/AppIcon.iconset"
 trap 'rm -rf "$ICON_WORK"' EXIT

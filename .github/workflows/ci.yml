@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/hardening-and-tests]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,16 +13,26 @@ jobs:
   test:
     name: Swift tests and release build
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - name: Toolchain
-        run: swift --version
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Validate scripts and bundle metadata
+        run: |
+          make check-scripts
+          plutil -lint packaging/Info.plist
       - name: Test
-        run: swift test
-      - name: Build release products
+        run: |
+          swift --version
+          swift test
+      - name: Check CLI without sending signals
         run: |
           swift build -c release --product headless-guard
-          swift build -c release --product HeadlessGuardApp
-      - name: Validate packaging scripts
-        run: bash -n scripts/*.sh
+          ./scripts/test-cli.sh "$(swift build -c release --show-bin-path)/headless-guard"
+      - name: Package and verify app
+        run: |
+          make package
+          codesign --verify --strict "dist/Headless Guard.app"
+          cd dist
+          shasum -a 256 -c SHA256SUMS.txt

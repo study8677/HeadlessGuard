@@ -2,39 +2,73 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
         description: Existing release tag to rebuild and upload
         required: true
-        default: v0.1.0
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 jobs:
   package:
     name: Package macOS app
     runs-on: macos-15
     timeout-minutes: 20
-    env:
-      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v5
-      - name: Toolchain
-        run: swift --version
-      - name: Build and package
-        run: ./scripts/package-release.sh "${RELEASE_TAG#v}"
+      - name: Validate tag
+        run: '[[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Check, test and package
+        run: |
+          make check-scripts
+          swift test
+          ./scripts/package-release.sh "${RELEASE_TAG#v}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-release
+          path: |
+            dist/HeadlessGuard-*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-release
+          path: dist
+      - name: Check release contents
+        working-directory: dist
+        run: |
+          files=(HeadlessGuard-*.zip)
+          [[ ${#files[@]} == 1 ]]
+          [[ ${files[0]} == "HeadlessGuard-$RELEASE_TAG-macOS-arm64.zip" || ${files[0]} == "HeadlessGuard-$RELEASE_TAG-macOS-x86_64.zip" ]]
+          sha256sum "${files[0]}" | cmp - SHA256SUMS.txt
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release upload "$RELEASE_TAG" dist/HeadlessGuard-*.zip dist/SHA256SUMS.txt --clobber
           else
-            gh release create "$RELEASE_TAG" dist/*.zip dist/SHA256SUMS.txt \
+            gh release create "$RELEASE_TAG" dist/HeadlessGuard-*.zip dist/SHA256SUMS.txt \
               --title "Headless Guard ${RELEASE_TAG}" \
               --generate-notes \
               --verify-tag
